@@ -4,6 +4,10 @@ A first-person WebGL2 surfing game built with zero external runtime frameworks. 
 
 **Play live:** https://niviplay.com/?game=ride-on-waters
 
+![Ride on Waters gameplay demo](docs/demo.gif)
+
+[Watch full HD demo video (MP4)](docs/demo.mp4)
+
 ## Features
 - **Pure WebGL2 Ocean & Atmosphere:** Real-time layered wave simulation, dynamic ripples, Fresnel reflections, underwater caustics, volumetric-style spray/lens droplets, and dynamic weather moods.
 - **Rigged 3D Surfers:** Three selectable 3D surfers (**Brock**, **Marcus**, **Maya**) exported as self-contained WebP-textured `.glb` assets with 53-bone GPU skeletal skinning, real 3D eyelid blink morph targets, interactive head/neck look-at, and a 3D orbitable title pier.

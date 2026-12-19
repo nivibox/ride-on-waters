@@ -1,6 +1,7 @@
 .DS_Store
 *.zip
 review_shots/
+demo_frames/
 raw_riders/
 raw_cover.png
 riders_preview.png
