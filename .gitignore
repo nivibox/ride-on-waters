@@ -1,0 +1,12 @@
+.DS_Store
+*.zip
+review_shots/
+raw_riders/
+raw_cover.png
+riders_preview.png
+process_riders.py
+__pycache__/
+*.pyc
+node_modules/
+.env
+.env.*

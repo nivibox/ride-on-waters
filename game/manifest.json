@@ -1,0 +1,12 @@
+{
+  "sdk": 1,
+  "slug": "ride-on-waters",
+  "version": "1.0.2",
+  "title": "Ride on Waters",
+  "description": "Carve across giant first-person ocean swells on a surfboard, launch off wave crests, and dodge jagged sea rocks and leaping fish as the sea builds from sunny turquoise to storm swells.",
+  "category": "Arcade",
+  "devices": ["mobile", "web"],
+  "modes": ["single"],
+  "maxPlayers": 1,
+  "cover": "assets/cover.webp"
+}

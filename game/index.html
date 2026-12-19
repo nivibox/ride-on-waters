@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+  <title>Ride on Waters</title>
+  <link rel="stylesheet" href="./assets/css/style.css" />
+</head>
+<body>
+  <div id="app" class="app">
+    <canvas id="gl-canvas" data-niviplay-hold aria-label="Ride on Waters 3D ocean"></canvas>
+    <canvas id="fx-canvas" aria-hidden="true"></canvas>
+
+    <!-- HUD (outside data-niviplay-hold) -->
+    <header id="hud" class="hud is-hidden" aria-live="polite">
+      <div class="hud-left">
+        <div class="stat-pill">
+          <span class="stat-label">Score</span>
+          <span id="hud-score" class="stat-value">0</span>
+        </div>
+        <div class="stat-pill">
+          <span class="stat-label">Dist</span>
+          <span id="hud-dist" class="stat-value">0m</span>
+        </div>
+      </div>
+
+      <div class="hud-center">
+        <div class="flow-wrap" aria-label="Flow">
+          <div class="flow-meta">
+            <span id="hud-mood" class="flow-mood">Tropical</span>
+            <span id="hud-mult" class="flow-mult">×1</span>
+          </div>
+          <div class="flow-track">
+            <div id="hud-flow-fill" class="flow-fill" style="width: 20%"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-right">
+        <button id="btn-mute" class="icon-btn" type="button" aria-label="Mute sound" title="Mute (M)">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path class="sound-waves" d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+            <line class="sound-mute-x" x1="22" y1="9" x2="16" y2="15"></line>
+            <line class="sound-mute-x" x1="16" y1="9" x2="22" y2="15"></line>
+          </svg>
+        </button>
+        <button id="btn-pause" class="icon-btn" type="button" aria-label="Pause game" title="Pause (P)">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+            <line x1="9" y1="5" x2="9" y2="19"></line>
+            <line x1="15" y1="5" x2="15" y2="19"></line>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Touch-friendly Jump button outside data-niviplay-hold -->
+    <button id="btn-jump" class="jump-btn is-hidden" type="button" aria-label="Jump wave crest">JUMP</button>
+
+    <!-- Guild Wars-style Full-Screen Character Select -->
+    <section id="overlay-title" class="title-stage" role="dialog" aria-modal="true" aria-labelledby="title-heading">
+      <div class="title-top">
+        <div class="title-info">
+          <h1 id="title-heading" class="game-title">Ride on Waters</h1>
+          <div class="hero-meta">
+            <span id="hero-name" class="hero-name">Brock</span>
+            <span id="hero-style" class="hero-style">Volcanic Carbon</span>
+            <span id="hero-swatch" class="board-swatch">
+              <i style="background:#d9421e"></i><i style="background:#24262e"></i><i style="background:#f59424"></i>
+            </span>
+          </div>
+          <div id="title-best-row" class="best-row is-hidden">
+            <span>Best <strong id="title-best-score">0</strong></span>
+            <span>Dist <strong id="title-best-dist">0m</strong></span>
+          </div>
+        </div>
+
+        <button id="btn-title-mute" class="icon-btn icon-btn-lg" type="button" aria-label="Mute sound" title="Mute (M)">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path class="sound-waves" d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+            <line class="sound-mute-x" x1="22" y1="9" x2="16" y2="15"></line>
+            <line class="sound-mute-x" x1="16" y1="9" x2="22" y2="15"></line>
+          </svg>
+        </button>
+      </div>
+
+      <div class="hero-stage" aria-hidden="true"></div>
+
+      <div class="title-dock">
+        <div class="slot-row" role="group" aria-label="Choose your rider">
+          <button id="btn-prev-rider" class="arrow-btn" type="button" aria-label="Previous rider">&#9664;</button>
+          <button class="rider-slot is-selected" type="button" data-rider="brock" aria-pressed="true" aria-label="Brock">
+            <img src="./assets/riders/brock-thumb.webp" alt="Brock" />
+            <span>Brock</span>
+          </button>
+          <button class="rider-slot" type="button" data-rider="marcus" aria-pressed="false" aria-label="Marcus">
+            <img src="./assets/riders/marcus-thumb.webp" alt="Marcus" />
+            <span>Marcus</span>
+          </button>
+          <button class="rider-slot" type="button" data-rider="maya" aria-pressed="false" aria-label="Maya">
+            <img src="./assets/riders/maya-thumb.webp" alt="Maya" />
+            <span>Maya</span>
+          </button>
+          <button id="btn-next-rider" class="arrow-btn" type="button" aria-label="Next rider">&#9654;</button>
+        </div>
+
+        <div class="dock-bar">
+          <button id="btn-play" class="btn-primary btn-play" type="button">Play</button>
+          <div class="controls-hint">Drag or A / D to carve · Space to jump crests</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Pause Overlay -->
+    <section id="overlay-pause" class="overlay is-hidden" role="dialog" aria-modal="true" aria-labelledby="pause-heading">
+      <div class="card compact-card">
+        <h2 id="pause-heading" class="modal-title">Paused</h2>
+        <div class="card-actions vertical">
+          <button id="btn-resume" class="btn-primary" type="button">Resume</button>
+          <button id="btn-pause-restart" class="btn-secondary" type="button">Restart</button>
+          <button id="btn-pause-mute" class="btn-secondary" type="button">Sound: On</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Game Over Overlay -->
+    <section id="overlay-gameover" class="overlay is-hidden" role="dialog" aria-modal="true" aria-labelledby="gameover-heading">
+      <div class="card result-card">
+        <div class="result-reason">Wiped Out</div>
+        <h2 id="gameover-heading" class="modal-title">Ride Complete</h2>
+
+        <div class="result-grid">
+          <div class="result-cell">
+            <span class="result-label">Score</span>
+            <span id="res-score" class="result-val">0</span>
+          </div>
+          <div class="result-cell">
+            <span class="result-label">Best</span>
+            <span id="res-best" class="result-val">0</span>
+          </div>
+          <div class="result-cell">
+            <span class="result-label">Distance</span>
+            <span id="res-dist" class="result-val">0m</span>
+          </div>
+          <div class="result-cell">
+            <span class="result-label">Peak Air</span>
+            <span id="res-air" class="result-val">0.0s</span>
+          </div>
+        </div>
+
+        <div id="res-new-best" class="new-best is-hidden">New Personal Best!</div>
+
+        <div class="card-actions">
+          <button id="btn-restart" class="btn-primary" type="button">Ride Again</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script src="/sdk.js"></script>
+  <script type="module" src="./assets/js/main.js"></script>
+</body>
+</html>
