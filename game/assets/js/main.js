@@ -1,6 +1,7 @@
 import { initSdk, saveProgress } from './sdk.js';
 import { getWaveHeight, getMoodColors } from './wave.js';
 import { OceanRenderer } from './ocean.js';
+import { HERO_ANCHOR } from './hero_rider.js';
 import { updateRockSurf } from './rock_surf.js';
 import { LensFxOverlay } from './fx.js';
 import { SurfPhysics } from './physics.js';
@@ -176,19 +177,7 @@ function selectRider(riderId, persist = true) {
   physics.setRider(id);
   renderer.heroRider.setRider(id);
 
-  overlayTitle.addEventListener('pointermove', e => {
-  if (state.phase !== 'title') return;
-  const nx = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
-  const ny = (e.clientY / Math.max(1, window.innerHeight)) * 2 - 1;
-  state.titlePointer.tx = Math.max(-1, Math.min(1, nx));
-  state.titlePointer.ty = Math.max(-1, Math.min(1, ny));
-});
-overlayTitle.addEventListener('pointerleave', () => {
-  state.titlePointer.tx = 0;
-  state.titlePointer.ty = 0;
-});
-
-for (const slot of riderSlots) {
+  for (const slot of riderSlots) {
     const active = slot.dataset.rider === id;
     slot.classList.toggle('is-selected', active);
     slot.setAttribute('aria-pressed', active ? 'true' : 'false');
@@ -443,19 +432,22 @@ function stepSimulation(dt) {
     const orbitYaw = state.titleOrbitOverride !== null
       ? state.titleOrbitOverride
       : Math.sin(state.time * 0.28) * 0.085 + state.titlePointer.x * 0.26;
-    const pivotX = 0.0;
-    const pivotZ = -4.15;
-    const distZ = isPortrait ? 5.75 : 5.55;
-    const camY = (isPortrait ? 4.72 : 4.56) + Math.sin(state.time * 0.52) * 0.022;
+    // Leave space for the board on wide screens. On phones keep the
+    // face centred between the header and rider controls during the orbit.
+    const pivotX = isPortrait ? HERO_ANCHOR.x - 0.02 : -0.045;
+    const pivotZ = HERO_ANCHOR.z;
+    const distZ = isPortrait ? 3.73 : 2.89;
+    const height = renderer.heroRider.meta[state.riderId]?.targetHeight ?? 1.84;
+    const camY = HERO_ANCHOR.y + height * HERO_ANCHOR.metersToWorld - 0.37 + Math.sin(state.time * 0.52) * 0.012;
     state.camPos = [
       pivotX + Math.sin(orbitYaw) * distZ,
       camY,
       pivotZ + Math.cos(orbitYaw) * distZ
     ];
     state.camYaw = orbitYaw;
-    state.camPitch = isPortrait ? -0.172 : -0.170;
+    state.camPitch = isPortrait ? -0.049 : -0.063;
     state.camRoll = Math.sin(state.time * 0.48) * 0.003;
-    state.fovDeg = isPortrait ? 62 : 53;
+    state.fovDeg = isPortrait ? 30 : 29;
 
     // Gentle sunlit ocean sea-mist around the grounded front pier pilings
     state.pierMistAccum += dt;

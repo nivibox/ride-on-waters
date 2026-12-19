@@ -33,6 +33,14 @@ node publish.mjs check ./game
 
 ## Project Layout
 - `game/` — Shippable web/mobile game bundle (`index.html`, `manifest.json`, shaders, physics, audio, `assets/riders/*.glb`, thumbnails, and cover art)
-- `build_3d_riders.py` — Blender 5.3 + MPFB2 script that builds, rigs, animates, and exports the 3D surfer `.glb` files and matching EEVEE bust thumbnails
+- `build_3d_riders.py` — Original Blender 5.3 + MPFB2 base rig and mesh generator. The checked-in riders include additional look development and posing after export.
 - `capture_review.mjs` — Headless Chrome WebGL2 screenshot & telemetry verification harness
 - `publish.mjs` — Local preview server and NiviPlay SDK v1 bundle validator/publisher
+
+## Opening riders
+
+![Brock, Marcus and Maya in the opening scene](docs/riders-after.webp)
+
+The three GLBs in `game/assets/riders/` are the master assets for the opening scene. They retain the original animated skeletons and eyelid morphs. The faces use original generated skin detail projected onto the existing heads. Each model also contains fitted suit panels, hair cards, its own idle stance and ambient occlusion in the body and clothing vertex colors. The selector portraits come from the in-game WebGL renderer.
+
+When editing a rider, preserve the skin UVs, joint names, blink target and normalized `COLOR_0` attributes. Export the base Blender generator to a scratch directory if you need the unmodified mesh. Replacing the finished GLBs with its output would discard the additional work. After editing, update the corresponding portrait and byte and vertex counts in `riders_meta.json`, then run `node --test test/*.test.mjs` and `node publish.mjs check ./game`.

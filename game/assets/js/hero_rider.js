@@ -1,13 +1,13 @@
 // Pure WebGL2 GLB 2.0 Skeletal + Morph Target Renderer for Ride on Waters
 // Loads real rigged 3D surfers (brock.glb, marcus.glb, maya.glb) with 53-bone GPU skinning,
-// real 3D eyelid Blink morph targets, warm Skin SSS wrap shading, glossy corneal eye highlights,
-// two-pass alpha-strand hair, live coastal caustic bounce light, and 3D surfboard rail grip sync.
+// eyelid morphs, vertex ambient occlusion, two-pass strand hair, and coastal light.
 
 export const HERO_ANCHOR = {
   x: 0.08,
   y: 2.655,
   z: -4.15,
-  scale: 1.48
+  scale: 1.48,
+  metersToWorld: 1.44
 };
 
 const SKINNED_VS = `#version 300 es
@@ -19,6 +19,7 @@ layout(location = 2) in vec2 aUv;
 layout(location = 3) in uvec4 aJoints;
 layout(location = 4) in vec4 aWeights;
 layout(location = 5) in vec3 aBlinkPos;
+layout(location = 6) in vec4 aVisibility;
 
 uniform mat4 uVP;
 uniform mat4 uModel;
@@ -29,6 +30,7 @@ uniform float uBlink;
 out vec3 vWorldPos;
 out vec3 vWorldNorm;
 out vec2 vUv;
+out float vVisibility;
 
 void main() {
   vec3 localPos = aPos + aBlinkPos * uBlink;
@@ -51,6 +53,7 @@ void main() {
   vWorldPos = wp.xyz;
   vWorldNorm = normalize(mat3(uModel) * n);
   vUv = aUv;
+  vVisibility = aVisibility.r;
   gl_Position = uVP * wp;
 }`;
 
@@ -60,6 +63,7 @@ precision highp float;
 in vec3 vWorldPos;
 in vec3 vWorldNorm;
 in vec2 vUv;
+in float vVisibility;
 out vec4 fragColor;
 
 uniform sampler2D uTex;
@@ -68,7 +72,6 @@ uniform vec3 uCamPos;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec3 uSkyHoriz;
-uniform vec3 uFogColor;
 uniform float uTime;
 uniform float uRoughness;
 uniform float uMatKind;    // 0=skin, 1=cloth/wetsuit, 2=eye, 3=hair, 4=teeth
@@ -89,12 +92,14 @@ vec3 srgbToLinear(vec3 c) {
   return pow(max(c, vec3(0.0)), vec3(2.2));
 }
 
-vec3 acesToneMap(vec3 x) {
-  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
-}
-
 void main() {
-  vec4 tex = texture(uTex, vUv);
+  // Small conjugate eye movements between the horizon and the camera.
+  vec2 gaze = vec2(0.0);
+  if (uMatKind == 2.0) {
+    gaze.x = 0.021 * sin(uTime * 0.84) + 0.009 * smoothstep(-0.18, 0.18, sin(uTime * 1.4));
+    gaze.y = 0.006 * sin(uTime * 1.67);
+  }
+  vec4 tex = texture(uTex, vUv + gaze);
   float alpha = tex.a * uBaseColor.a;
 
   if (uAlphaMode > 0.5 && uAlphaMode < 1.5) {
@@ -105,73 +110,60 @@ void main() {
     alpha = smoothstep(0.04, 0.38, alpha) * 0.72;
   }
 
-  vec3 base = srgbToLinear(tex.rgb * uBaseColor.rgb);
+  // Decode before lighting. The board and ocean each do their own display transform.
+  vec3 base = srgbToLinear(tex.rgb) * uBaseColor.rgb;
+  // Both sides of a lock share the scalp normal, even where cards overlap.
   vec3 N = normalize(vWorldNorm);
-  if (!gl_FrontFacing) N = -N;
+  if (!gl_FrontFacing && uMatKind != 3.0) N = -N;
   vec3 V = normalize(uCamPos - vWorldPos);
-  // Warm coastal key sun slightly front-3/4 so faces & muscles sculpt cleanly in daylight
-  vec3 L = normalize(vec3(0.42, 0.58, 0.69));
-  vec3 Lback = normalize(uSunDir);
+  vec3 sun = normalize(uSunDir);
+  // Broad light from the shore, sea and pier fill, sun behind the rider.
+  vec3 L = normalize(vec3(-0.65, 0.58, 0.61));
   vec3 H = normalize(L + V);
-
-  float NdotL = dot(N, L);
-  float NdotV = max(dot(N, V), 0.0);
-  float NdotH = max(dot(N, H), 0.0);
-  float hemi = N.y * 0.5 + 0.5;
-
-  // Sky-dome hemisphere ambient + subtle warm pier bounce from below
-  vec3 ambientSky = mix(vec3(0.24, 0.21, 0.18), uSkyHoriz * 0.62, hemi);
-  vec3 col = vec3(0.0);
+  vec3 key = uSunColor * vec3(1.26, 1.21, 1.14);
+  vec3 sky = mix(vec3(0.18, 0.13, 0.095), uSkyHoriz * 0.65, N.y * 0.5 + 0.5);
+  float nl = dot(N, L);
+  float nh = max(dot(N, H), 0.0);
+  float nv = clamp(abs(dot(N, V)), 0.0, 1.0);
+  float back = max(dot(N, sun), 0.0);
+  float edge = (1.0 - nv) * (1.0 - nv);
+  vec3 col;
+  float ao = vVisibility;
 
   if (uMatKind < 0.5) {
-    // Skin: Natural Subsurface Scattering (SSS) wrap lighting + micro-pore grain + luminance-adaptive coastal fill
-    float pore = sin(vWorldPos.x * 240.0 + vWorldPos.z * 190.0) * cos(vWorldPos.y * 230.0) * 0.015;
-    float wrap = clamp((NdotL + 0.38) / 1.38, 0.0, 1.0);
-    float sssBand = exp(-pow((NdotL + 0.08) / 0.34, 2.0));
-    vec3 sssTint = vec3(0.76, 0.26, 0.17);
-    float diff = max(NdotL, 0.0);
-    float specPow = mix(90.0, 22.0, clamp(uRoughness, 0.0, 1.0));
-    float spec = pow(NdotH, specPow) * 0.15 * diff;
-    float upRim = smoothstep(-0.30, 0.22, N.y);
-    float rim = pow(max(1.0 - NdotV, 0.0), 3.4) * 0.24 * upRim;
-    float backRim = pow(max(dot(V, -Lback), 0.0), 3.2) * pow(max(1.0 - NdotV, 0.0), 2.2) * 0.26 * upRim;
-    float skinLum = dot(base, vec3(0.299, 0.587, 0.114));
-    float darkLift = smoothstep(0.16, 0.035, skinLum);
-    vec3 frontSkyFill = mix(uSkyHoriz, uSunColor, 0.35) * max(N.z * 0.5 + 0.5, 0.0) * darkLift * 0.055;
-    col = base * (1.0 + pore) * (ambientSky * (0.92 + darkLift * 0.38) + uSunColor * (mix(diff, wrap, 0.55) * 1.12 + sssTint * sssBand * 0.15))
-      + frontSkyFill
-      + uSunColor * spec
-      + mix(uSkyHoriz, uSunColor, 0.55) * (rim + backRim);
+    // Wider red lobe softens the terminator on skin. Two specular lobes
+    // separate a soft sheen from the tight highlights on wet skin.
+    vec3 wrap = vec3(0.42, 0.29, 0.23);
+    vec3 diffuse = max((nl + wrap) / (1.0 + wrap), 0.0);
+    float sheen = 0.085 * pow(nh, 18.0) + 0.12 * pow(nh, 90.0);
+    col = base * (sky * ao + key * diffuse * ao + uSunColor * back * 1.24);
+    col += key * sheen * max(nl, 0.0) * ao;
+    col += uSunColor * (back * edge + 0.22 * edge * max(N.y, 0.0)) * ao;
   } else if (uMatKind < 1.5) {
-    // Cloth / Neoprene wetsuit / Boardshorts: true matte athletic 3/2mm neoprene (zero glossy chest spots!)
-    float weave = sin(vWorldPos.x * 165.0) * sin(vWorldPos.y * 165.0) * 0.015;
-    float diff = max(NdotL, 0.0) * (1.0 + weave);
-    float specPow = mix(42.0, 12.0, clamp(uRoughness, 0.0, 1.0));
-    float spec = pow(NdotH, specPow) * (uRoughness < 0.55 ? 0.14 : 0.028) * diff;
-    float rim = pow(max(1.0 - NdotV, 0.0), 3.4) * 0.12 * smoothstep(-0.2, 0.3, N.y);
-    col = base * (ambientSky * 0.92 + uSunColor * diff * 1.08) + uSunColor * spec + uSkyHoriz * rim;
+    float sheen = mix(0.046, 0.012, uRoughness) * pow(nh, 18.0);
+    col = base * (sky + key * max(nl, 0.0) + uSunColor * back * 1.45) * ao;
+    col += key * sheen + edge * (sky * 0.070 + uSunColor * back * 0.16);
   } else if (uMatKind < 2.5) {
-    // Eyes: glossy wet corneal GGX highlight catching sky & tropical sun
-    float diff = clamp(NdotL * 0.65 + 0.45, 0.0, 1.0);
-    float spec = pow(NdotH, 320.0) * 1.85 + pow(NdotH, 48.0) * 0.22;
-    col = base * (ambientSky * 0.85 + uSunColor * diff * 0.95) + vec3(1.15, 1.12, 1.05) * spec;
+    // Reconstruct the cornea from the iris centre; the low-poly eye
+    // shell alone is too coarse to resolve a small reflected sky light.
+    vec2 center = vUv.x < 0.5 ? vec2(0.296, 0.715) : vec2(0.699, 0.311);
+    vec2 iris = (vUv + gaze - center) / 0.115;
+    float reflection = 1.0 - smoothstep(0.04, 0.21, length(iris - vec2(-0.29, -0.22)));
+    float shade = smoothstep(-0.60, 0.36, iris.y) * (1.0 - 0.48 * smoothstep(1.1, 1.85, abs(iris.x)));
+    col = base * (sky + key * 0.65) * mix(0.15, 0.83, shade);
+    col += uSkyHoriz * (reflection * 0.91 + pow(nh, 90.0) * 0.095);
   } else if (uMatKind < 3.5) {
-    // Hair: natural hair-tinted sunlit anisotropic sheen + soft sunlit crown rim (no silver temple streak!)
-    float diff = clamp((NdotL + 0.35) / 1.35, 0.0, 1.0);
-    float sinTH = max(sin(acos(clamp(dot(N, H), -1.0, 1.0))), 0.0);
-    float hairBand = pow(sinTH, 22.0) * 0.095;
-    float crownSun = smoothstep(0.35, 0.88, N.y) * 0.14;
-    float backRim = pow(max(1.0 - NdotV, 0.0), 3.0) * 0.20 * smoothstep(-0.15, 0.35, N.y);
-    vec3 sheenTint = mix(base * 2.4, uSunColor, 0.36);
-    col = base * (ambientSky * 0.90 + uSunColor * diff * 1.08) + sheenTint * (hairBand + crownSun + backRim * 0.50);
+    float bright = clamp((nl + 0.25) * 0.8, 0.0, 1.0);
+    col = pow(base, vec3(1.15)) * (sky + key * bright + uSunColor * back * 1.4);
+    col += uSkyHoriz * pow(nh, 12.0) * 0.004;
+    col += uSunColor * edge * back * 0.13;
   } else {
-    float diff = max(NdotL, 0.0);
-    col = base * (ambientSky + uSunColor * diff * 0.95);
+    col = base * (sky + key * max(nl, 0.0)) * 0.19;
   }
 
   // Live animated turquoise ocean caustic bounce light shimmering up across lower legs & shins
   float heightAbovePier = vWorldPos.y - 2.655;
-  float lowMask = smoothstep(1.65, 0.05, heightAbovePier);
+  float lowMask = 1.0 - smoothstep(0.05, 1.65, heightAbovePier);
   float caust = evalCaustic(vec2(vWorldPos.x * 1.5, vWorldPos.y * 1.2), uTime);
   col += vec3(0.04, 0.20, 0.24) * caust * lowMask * 0.22;
 
@@ -180,7 +172,7 @@ void main() {
     alpha *= 0.65;
   }
 
-  col = acesToneMap(col);
+  col = pow(col / (1.0 + col * 0.52), vec3(1.0 / 2.2));
   fragColor = vec4(col, alpha);
 }`;
 
@@ -378,7 +370,7 @@ export class HeroRider3D {
     const names = [
       'uVP', 'uModel', 'uBones', 'uHasSkin', 'uBlink',
       'uTex', 'uBaseColor', 'uCamPos', 'uSunDir', 'uSunColor',
-      'uSkyHoriz', 'uFogColor', 'uTime', 'uRoughness',
+      'uSkyHoriz', 'uTime', 'uRoughness',
       'uMatKind', 'uAlphaMode', 'uIsReflection'
     ];
     this.u = {};
@@ -519,6 +511,10 @@ export class HeroRider3D {
         uploadAttr(0, attr.POSITION, false);
         uploadAttr(1, attr.NORMAL, false);
         uploadAttr(2, attr.TEXCOORD_0, false);
+
+        // The body and suit carry a monochrome visibility bake in glTF COLOR_0.
+        if (attr.COLOR_0 !== undefined) uploadAttr(6, attr.COLOR_0);
+        else gl.vertexAttrib4f(6, 1, 1, 1, 1);
 
         const hasSkin = attr.JOINTS_0 !== undefined && attr.WEIGHTS_0 !== undefined;
         if (hasSkin) {
@@ -805,7 +801,7 @@ export class HeroRider3D {
   getRiderScale(riderId = this.riderId) {
     const m = this.meta[riderId];
     if (!m || !m.nativeHeight) return HERO_ANCHOR.scale;
-    return ((m.targetHeight || 1.84) / m.nativeHeight) * 1.44;
+    return ((m.targetHeight || 1.84) / m.nativeHeight) * HERO_ANCHOR.metersToWorld;
   }
 
   getRiderYOffset(riderId = this.riderId) {
@@ -819,18 +815,18 @@ export class HeroRider3D {
       boardTail: [-0.44, 0.0, 0.08],
       boardScale: 0.80
     };
-    const sc = 1.44;
-    const tailX = HERO_ANCHOR.x + (m.boardTail[0] - 0.058) * sc;
+    const sc = HERO_ANCHOR.metersToWorld;
+    const tailX = HERO_ANCHOR.x + (m.boardTail[0] + 0.09) * sc;
     const tailY = HERO_ANCHOR.y + 0.02;
-    const tailZ = HERO_ANCHOR.z + (m.boardTail[2] + 0.080) * sc;
+    const tailZ = HERO_ANCHOR.z + (m.boardTail[2] - 0.57) * sc;
 
     // Compose R = Rz(tilt) * Ry(yaw) * Rx(+90deg) * Scale(sX, sY, sZ)
-    // Negative ~14 deg yaw shows sculpted 3D rounded rail thickness, domed clearcoat deck, and peeking rear fin!
-    const tilt = this.curBoardTilt;
-    const ry = -0.24;
+    // Lean the rail toward the near shoulder, keeping the board in the shot.
+    const tilt = this.curBoardTilt - 0.091;
+    const ry = -0.30;
     const sX = 0.42 * sc;   // sleek ~0.35m half-width shortboard
     const sY = 0.50 * sc;   // authentic thickness
-    const sZ = 0.72 * sc;   // ~1.8m height upright
+    const sZ = (m.targetHeight ?? 1.84) * 0.39 * sc;
 
     const mRx = new Float32Array([
       1, 0, 0, 0,
@@ -876,14 +872,14 @@ export class HeroRider3D {
 
   getShadowUniforms(riderId = this.riderId) {
     const m = this.meta[riderId] || { boardTail: [-0.46, 0.0, 0.07] };
-    const sc = 1.44;
+    const sc = HERO_ANCHOR.metersToWorld;
     const active = this.readyMap[riderId] ? 1.0 : 0.0;
     return {
       heroShadow: [HERO_ANCHOR.x, HERO_ANCHOR.z, this.curPelvisX * 0.85, active],
       heroShadowMeta: [
         HERO_ANCHOR.x - 0.155 * sc,
         HERO_ANCHOR.x + 0.175 * sc,
-        HERO_ANCHOR.x + m.boardTail[0] * sc,
+        HERO_ANCHOR.x + (m.boardTail[0] + 0.09) * sc,
         0.5 + 0.5 * Math.sin(this.animTime * 1.56)
       ]
     };
@@ -929,9 +925,9 @@ export class HeroRider3D {
     gl.uniform3fv(u.uSunDir, mood.sunDir);
     gl.uniform3fv(u.uSunColor, mood.sunColor);
     gl.uniform3fv(u.uSkyHoriz, mood.skyHoriz);
-    gl.uniform3fv(u.uFogColor, mood.fogColor);
     gl.uniform1f(u.uTime, time);
-    gl.uniform1f(u.uBlink, this.blink);
+    // Rest the upper lid against the iris in daylight, leaving full closure.
+    gl.uniform1f(u.uBlink, 0.095 + this.blink * 0.905);
     gl.uniform1f(u.uIsReflection, isReflection ? 1.0 : 0.0);
 
     const drawPrim = (pr, alphaMode) => {

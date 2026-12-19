@@ -14,8 +14,8 @@
     "boardHeight": 1.98,
     "boardRailX": -0.258,
     "boardGripY": 1.0,
-    "glbBytes": 1836088,
-    "verts": 21489
+    "glbBytes": 2338276,
+    "verts": 25635
   },
   "marcus": {
     "id": "marcus",
@@ -32,8 +32,8 @@
     "boardHeight": 2.02,
     "boardRailX": -0.264,
     "boardGripY": 1.02,
-    "glbBytes": 1963236,
-    "verts": 21581
+    "glbBytes": 2485852,
+    "verts": 25904
   },
   "maya": {
     "id": "maya",
@@ -50,7 +50,7 @@
     "boardHeight": 1.88,
     "boardRailX": -0.24,
     "boardGripY": 0.94,
-    "glbBytes": 1798144,
-    "verts": 21412
+    "glbBytes": 2359768,
+    "verts": 26588
   }
 }
