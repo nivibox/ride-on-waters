@@ -1,6 +1,8 @@
 // Pure WebGL2 2026 Photorealistic Procedural World Assets
 // Interleaved [pos3, norm3, col3], outward CCW winding, Uint16/Uint32 indices, zero dependencies.
 
+import { buildSurfProfile } from './rock_surf.js';
+
 // --- Shared Geometry & Math Utilities ---
 
 function hash2(x, y) {
@@ -891,6 +893,12 @@ function appendOrganicRockColumn(pos, col, idx, {
 }
 
 export function buildAnchoredRockMeshes(gl) {
+  function buildRock(pos, col, idx, origins = [0]) {
+    const mesh = createMeshVAO(gl, pos, computeSmoothNormals(pos, idx), col, idx);
+    mesh.surfProfiles = origins.map(x => buildSurfProfile(pos, idx, x));
+    return mesh;
+  }
+
   // 1. Hero volcanic sea stack
   const sea_stack = (() => {
     const pos = [], col = [], idx = [];
@@ -898,8 +906,7 @@ export function buildAnchoredRockMeshes(gl) {
     appendOrganicRockColumn(pos, col, idx, { offsetX: -1.02, offsetZ: 0.34, height: 2.15, baseR: 0.95, scaleX: 0.96, scaleZ: 1.08, tiltX: -0.24, tiltZ: 0.12, undercut: 0.07, seed: 4.1 });
     appendOrganicRockColumn(pos, col, idx, { offsetX: 0.94, offsetZ: -0.28, height: 1.68, baseR: 0.84, scaleX: 1.04, scaleZ: 0.92, tiltX: 0.18, tiltZ: 0.20, undercut: 0.06, seed: 6.7 });
     appendOrganicRockColumn(pos, col, idx, { offsetX: 0.22, offsetZ: 0.82, height: 0.82, baseR: 0.72, scaleX: 1.15, scaleZ: 0.85, flatTop: 0.45, seed: 9.3, segs: 22 });
-    const norm = computeSmoothNormals(pos, idx);
-    return createMeshVAO(gl, pos, norm, col, idx);
+    return buildRock(pos, col, idx);
   })();
 
   // 2. Stepped coastal boulder shelf / basalt mesa
@@ -908,8 +915,7 @@ export function buildAnchoredRockMeshes(gl) {
     appendOrganicRockColumn(pos, col, idx, { offsetX: 0.08, offsetZ: 0.0, height: 2.22, baseR: 1.72, scaleX: 1.22, scaleZ: 0.88, tiltX: 0.38, tiltZ: -0.06, flatTop: 0.72, undercut: 0.10, seed: 2.8 });
     appendOrganicRockColumn(pos, col, idx, { offsetX: -1.35, offsetZ: 0.18, height: 1.22, baseR: 1.08, scaleX: 1.08, scaleZ: 0.92, tiltX: -0.15, flatTop: 0.65, undercut: 0.08, seed: 5.5, segs: 24 });
     appendOrganicRockColumn(pos, col, idx, { offsetX: 1.22, offsetZ: -0.22, height: 0.94, baseR: 0.88, scaleX: 1.18, scaleZ: 0.82, flatTop: 0.52, seed: 8.1, segs: 24 });
-    const norm = computeSmoothNormals(pos, idx);
-    return createMeshVAO(gl, pos, norm, col, idx);
+    return buildRock(pos, col, idx);
   })();
 
   // 3. Barrier reef cluster
@@ -919,8 +925,7 @@ export function buildAnchoredRockMeshes(gl) {
     appendOrganicRockColumn(pos, col, idx, { offsetX: 0.08, offsetZ: -0.34, height: 1.84, baseR: 1.16, scaleX: 0.96, scaleZ: 1.06, tiltZ: 0.22, undercut: 0.08, seed: 5.1 });
     appendOrganicRockColumn(pos, col, idx, { offsetX: 1.28, offsetZ: 0.16, height: 1.36, baseR: 0.94, scaleX: 1.04, scaleZ: 0.95, tiltX: 0.24, undercut: 0.07, seed: 8.7 });
     appendOrganicRockColumn(pos, col, idx, { offsetX: -0.38, offsetZ: 0.72, height: 0.86, baseR: 0.76, scaleX: 1.15, scaleZ: 0.92, flatTop: 0.42, seed: 11.4, segs: 22 });
-    const norm = computeSmoothNormals(pos, idx);
-    return createMeshVAO(gl, pos, norm, col, idx);
+    return buildRock(pos, col, idx);
   })();
 
   // 4. Massive eroded coastal sea arch with thick -9.0m anchored pillars
@@ -991,8 +996,7 @@ export function buildAnchoredRockMeshes(gl) {
       }
     }
 
-    const norm = computeSmoothNormals(pos, idx);
-    return createMeshVAO(gl, pos, norm, col, idx);
+    return buildRock(pos, col, idx, [-2.72, 2.72]);
   })();
 
   return { sea_stack, boulder_shelf, reef_cluster, sea_arch };

@@ -1,6 +1,7 @@
 import { initSdk, saveProgress } from './sdk.js';
 import { getWaveHeight, getMoodColors } from './wave.js';
 import { OceanRenderer } from './ocean.js';
+import { updateRockSurf } from './rock_surf.js';
 import { LensFxOverlay } from './fx.js';
 import { SurfPhysics } from './physics.js';
 import { PIER_PILINGS } from './world_assets.js';
@@ -257,7 +258,6 @@ function spawnCluster(zBase) {
       z: zBase,
       scale,
       rotY: rockKind === 'sea_arch' ? (Math.random() - 0.5) * 0.35 : Math.random() * Math.PI * 2,
-      crashCooldown: Math.random() * 0.6,
       nearMissed: false,
       threaded: false,
       hit: false
@@ -631,7 +631,7 @@ function stepSimulation(dt) {
   // Advance 3D spray particles with realistic ocean wind
   const windX = 1.6 + mood.stormMix * 4.5;
   const windZ = 3.2 + mood.stormMix * 5.2;
-  renderer.spray.update(dt, windX, windZ);
+  renderer.spray.update(dt, windX, windZ, state.time, intensity);
 
   // If currently in visceral 0.85s wipeout tumble, complete once done
   if (state.phase === 'wipeout') {
@@ -664,28 +664,11 @@ function stepSimulation(dt) {
     }
 
     if (ob.type === 'rock') {
-      // ONLY update waterY — ob.y stays FIXED/anchored to the seabed so waves surge up & down the wet cliff!
-      const prevW = ob.waterY;
       ob.waterY = getWaveHeight(ob.x, ob.z, state.time, intensity);
-      ob.crashCooldown -= dt;
-      const distAhead = state.playerZ - ob.z;
-      if (
-        ob.crashCooldown <= 0 &&
-        distAhead > 4 &&
-        distAhead < 62 &&
-        Math.abs(ob.x - state.playerX) < 30 &&
-        ob.waterY > prevW &&
-        ob.waterY > 0.35 * intensity
-      ) {
-        ob.crashCooldown = 0.38 + Math.random() * 0.45;
-        const rad = ob.rockKind === 'sea_arch' ? ob.scale * 2.5 : ob.scale * 1.85;
-        renderer.spray.emitRockCrash({
-          x: ob.x,
-          y: ob.waterY + 0.15,
-          z: ob.z,
-          radius: rad,
-          stormMix: mood.stormMix
-        });
+      const ahead = state.playerZ - ob.z;
+      if (ahead >= -6 && ahead < 110 && Math.abs(ob.x - state.playerX) < 45) {
+        const profiles = renderer.rockMeshes[ob.rockKind].surfProfiles;
+        updateRockSurf(ob, profiles, renderer.spray, dt, state.time, intensity, mood.stormMix, ahead);
       }
     } else if (ob.type === 'fish') {
       const distAhead = state.playerZ - ob.z;

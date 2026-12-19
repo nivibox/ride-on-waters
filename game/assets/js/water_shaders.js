@@ -1,5 +1,7 @@
 // 2026 Black Flag Resynced-tier Volumetric Optical Ocean, Physical Sky & Material Shaders (GLSL ES 3.00)
 
+import { MAX_SURF_ZONES, SPOKES } from './rock_surf.js';
+
 export const SKY_EVAL_GLSL = `
 float skyHash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
@@ -148,6 +150,31 @@ void main() {
   fragColor = vec4(clamp(sky, 0.0, 1.0), 1.0);
 }`;
 
+// Both the vertex run-up and the fragment foam follow the same waterline.
+const ROCK_SURF_GLSL = `
+uniform vec4 uRockCollars[${MAX_SURF_ZONES}]; // xz, yaw, bounding radius
+uniform vec4 uRockSurge[${MAX_SURF_ZONES}];   // incident direction, wave energy, distance fade
+uniform vec4 uRockRadii[${MAX_SURF_ZONES * SPOKES / 4}];
+
+float rockRadius(int zone, int spoke) {
+  return uRockRadii[zone * ${SPOKES / 4} + spoke / 4][spoke % 4];
+}
+
+// Outward direction, distance beyond the rock, and exposed fraction.
+vec4 rockContact(int i, vec2 pos) {
+  vec4 rock = uRockCollars[i];
+  vec2 delta = pos - rock.xy;
+  float reach = rock.w + 5.5;
+  if (dot(delta, delta) > reach * reach) return vec4(0.0);
+  float r = length(delta);
+  if (r < 0.001) return vec4(0.0);
+  float spoke = fract((atan(delta.y, delta.x) + rock.z) / 6.2831853) * ${SPOKES}.0;
+  int k = int(spoke) % ${SPOKES};
+  float radius = mix(rockRadius(i, k), rockRadius(i, (k + 1) % ${SPOKES}), fract(spoke));
+  return vec4(delta / r, max(0.0, r - radius), smoothstep(0.0, 0.42, radius) * uRockSurge[i].w);
+}
+`;
+
 export const OCEAN_VS = `#version 300 es
 layout(location = 0) in vec2 aGrid;
 
@@ -164,6 +191,8 @@ out float vCrestFold;
 out float vDist;
 out vec4 vClipPos;
 out vec4 vReflClipPos;
+
+${ROCK_SURF_GLSL}
 
 float primaryWaveHeight(float x, float z, float t, float intensity) {
   float w1 = 2.65 * intensity * sin(z * 0.085 + t * 2.1 + x * 0.015);
@@ -200,6 +229,15 @@ void main() {
   float p3 = wx * 0.24 + wz * 0.19 - uTime * 2.9;
   wx += (-0.52 * cos(p2) - 0.20 * cos(p3)) * uIntensity;
   wz += (-0.95 * cos(p1) - 0.18 * cos(p3)) * uIntensity;
+
+  // Local run-up against the upstream face, falling away over the first metre.
+  for (int i = 0; i < ${MAX_SURF_ZONES}; i++) {
+    if (uRockCollars[i].w <= 0.0) break;
+    vec4 contact = rockContact(i, vec2(wx, wz));
+    if (contact.w <= 0.0) continue;
+    float impact = uRockSurge[i].z * max(0.0, dot(contact.xy, uRockSurge[i].xy));
+    wy += (0.045 + 0.20 * impact) * (1.0 - smoothstep(0.0, 1.45, contact.z)) * contact.w;
+  }
 
   float jCompress = max(0.0, sin(p1)) * 0.65 + max(0.0, sin(p2)) * 0.35 + max(0.0, c1 * 3.0 + c2 * 1.8);
   vCrestFold = clamp(jCompress * uIntensity, 0.0, 1.5);
@@ -254,7 +292,7 @@ uniform float uPlayerZ;
 uniform float uCarve;
 uniform float uSpeed;
 uniform float uSplashPulse;
-uniform vec4 uRockCollars[8];
+${ROCK_SURF_GLSL}
 
 ${SKY_EVAL_GLSL}
 
@@ -405,6 +443,43 @@ void main() {
     }
   }
 
+  // --- Multi-Layer Organic Foam: Meniscus + Lacy Whitecaps + Windrows + GPU-Ripple Wake ---
+  float web1 = sampleOceanDetail(fUv1, fftBlend).a;
+  float web2 = sampleOceanDetail(fUv2, fftBlend).a;
+  float foamWeb = clamp(web1 * 0.58 + web2 * 0.54, 0.0, 1.0);
+  float perfMix = 1.0 - smoothstep(14.0, 52.0, dist);
+  float farBreakup = mix(0.42, 1.0, skyFbm(vWorldPos.xz * 0.14 + vec2(uTime * 0.02, -uTime * 0.03)));
+  float foamWebAA = mix(farBreakup * 0.86, foamWeb, perfMix);
+  float finePerforation = mix(farBreakup, smoothstep(0.30 - fw, 0.66 + fw, web2), perfMix);
+
+  // Whitewater runs up the incident face, spills around the shoulders
+  // and leaves broken tendrils on the lee side of each exposed outcrop.
+  float rockSurf = 0.0;
+  for (int i = 0; i < ${MAX_SURF_ZONES}; i++) {
+    if (uRockCollars[i].w <= 0.0) break;
+    vec4 contact = rockContact(i, vWorldPos.xz);
+    if (contact.w <= 0.0) continue;
+    vec4 surge = uRockSurge[i];
+    vec2 radial = contact.xy;
+    float facing = dot(radial, surge.xy);
+    float impact = surge.z * max(facing, 0.0);
+    float lee = max(-facing, 0.0);
+    vec2 uv = vWorldPos.xz + vec2(0.17, 0.94) * uTime
+      - radial * (0.7 + impact * 0.8) - surge.xy * contact.z * 0.42;
+    float churn = skyNoise(uv * 1.8);
+    float edge = max(0.0, contact.z + (churn - 0.5) * 0.45);
+    float phase = 6.0 * edge - 6.5 * uTime + churn * 5.0;
+    float breaker = 0.5 + 0.5 * sin(phase);
+    float lace = smoothstep(0.36 - fw * 0.25, 0.73 + fw * 0.25, foamWebAA * 0.50
+      + skyNoise(uv * 6.5) * 0.38 + churn * 0.32 + breaker * 0.16);
+    float rim = exp(-edge * 2.35) * (0.64 + lace * 0.38);
+    float wash = exp(-edge / (0.76 + 0.60 * impact + 0.72 * lee + 0.30 * uStormMix));
+    // Reflected ripples disturb the local normal even beyond the board's ripple texture.
+    ripSlope += radial * cos(phase) * (0.14 + 0.16 * impact) * wash * contact.w;
+    wash *= (0.92 + impact * 0.68 + 0.24 * uStormMix) * lace * (0.70 + 0.48 * breaker);
+    rockSurf = max(rockSurf, max(rim, wash) * contact.w);
+  }
+
   vec3 N = computeOceanNormal(vWorldPos.xz, uTime, uIntensity, dist, pixelFootprint, fftBlend, ripSlope);
   // Prevent grazing micro-normals from back-facing V (eliminates hard-edged Fresnel mirror puddles)
   float rawNdotV = dot(N, V);
@@ -506,15 +581,6 @@ void main() {
     finalRefl = mix(finalRefl, softRefl * 1.06, warmSunset * 0.82);
   }
 
-  // --- Multi-Layer Organic Foam: Meniscus + Lacy Whitecaps + Windrows + GPU-Ripple Wake ---
-  float web1 = sampleOceanDetail(fUv1, fftBlend).a;
-  float web2 = sampleOceanDetail(fUv2, fftBlend).a;
-  float foamWeb = clamp(web1 * 0.58 + web2 * 0.54, 0.0, 1.0);
-  float perfMix = 1.0 - smoothstep(14.0, 52.0, dist);
-  float farBreakup = mix(0.42, 1.0, skyFbm(vWorldPos.xz * 0.14 + vec2(uTime * 0.02, -uTime * 0.03)));
-  float foamWebAA = mix(farBreakup * 0.86, foamWeb, perfMix);
-  float finePerforation = mix(farBreakup, smoothstep(0.30 - fw, 0.66 + fw, web2), perfMix);
-
   // Exact tight waterline meniscus & lacy contact foam hugging rocks, arches, and pilings
   float meniscusFoam = 0.0;
   if (waterDepth < 1.85) {
@@ -589,24 +655,7 @@ void main() {
     wakeFoam = clamp(max(meniscusRing, max(lacyTendrils, outerRipple)), 0.0, 0.94);
   }
 
-  // Boiling multi-scale rock surge foam aprons wrapping the true outer waterline (amplified in Storm!)
-  float rockSurf = 0.0;
-  for (int i = 0; i < 8; i++) {
-    if (uRockCollars[i].w > 0.5) {
-      float dR = length(vWorldPos.xz - uRockCollars[i].xy);
-      float rad = uRockCollars[i].z;
-      float reach = rad + 4.2 + uStormMix * 1.6;
-      if (dR < reach) {
-        float edgeD = max(0.0, dR - rad * 0.92);
-        float surgeWave = 0.80 + 0.20 * sin(dR * 4.2 - uTime * 3.8 + uRockCollars[i].y);
-        float ring = exp(-edgeD * (0.98 - uStormMix * 0.22)) * surgeWave;
-        float tightBand = exp(-edgeD * 2.65);
-        float surfLace = smoothstep(0.32, 0.60, foamWebAA * 0.74 + skyFbm(vWorldPos.xz * 3.0 + vec2(uTime * 0.45, -uTime * 0.35)) * 0.56);
-        rockSurf = max(rockSurf, max(ring * surfLace * (1.18 + uStormMix * 0.45), tightBand * (0.68 + 0.32 * surfLace)));
-      }
-    }
-  }
-  wakeFoam = max(wakeFoam, clamp(rockSurf, 0.0, 0.96));
+  wakeFoam = max(wakeFoam, min(rockSurf, 0.96));
 
   float totalFoam = clamp(max(max(whitecap, wakeFoam), meniscusFoam) + windrow * (1.0 - whitecap), 0.0, 0.95);
 

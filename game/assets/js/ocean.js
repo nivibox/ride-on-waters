@@ -4,6 +4,7 @@
 // Pass 3: Main Scene + Volumetric Optical Ocean + 3D World-Space Water Spray/Droplets + Wet Sculpted Surfboard
 
 import { getWaveHeight } from './wave.js';
+import { MAX_SURF_ZONES, ROCK_Y_SCALE, SPOKES } from './rock_surf.js';
 import { SEABED_VS, SEABED_FS, buildSeabedGrid, buildReefFishMesh } from './underwater.js';
 import { createOceanDetailTextures, RippleSimulation } from './ripples.js';
 import { SKY_VS, SKY_FS, OCEAN_VS, OCEAN_FS, MESH_VS, MESH_FS } from './water_shaders.js';
@@ -269,7 +270,8 @@ export class OceanRenderer {
       'uOceanDetailTexA', 'uOceanDetailTexB',
       'uRefractColorTex', 'uRefractDepthTex', 'uReflectTex',
       'uRippleTex', 'uRippleWin',
-      'uWakeActive', 'uCarve', 'uSpeed', 'uSplashPulse', 'uRockCollars'
+      'uWakeActive', 'uCarve', 'uSpeed', 'uSplashPulse',
+      'uRockCollars', 'uRockRadii', 'uRockSurge'
     ]);
     this.uMesh = cacheUniforms(gl, this.meshProg, [
       'uVP', 'uModel', 'uFishBend', 'uTime',
@@ -313,7 +315,9 @@ export class OceanRenderer {
     this.reflectDepthRb = null;
     this.reflWidth = 0;
     this.reflHeight = 0;
-    this.rockCollarsBuf = new Float32Array(32);
+    this.rockCollarsBuf = new Float32Array(4 * MAX_SURF_ZONES);
+    this.rockSurgeBuf = new Float32Array(4 * MAX_SURF_ZONES);
+    this.rockRadiiBuf = new Float32Array(SPOKES * MAX_SURF_ZONES);
     this.nearFarBuf = new Float32Array([0.2, 380.0]);
   }
 
@@ -511,7 +515,7 @@ export class OceanRenderer {
     for (const ob of obstacles) {
       if (ob.type === 'rock') {
         const mesh = this.rockMeshes[ob.rockKind] || this.rockMeshes.sea_stack;
-        const model = mat4Model([ob.x, ob.y, ob.z], 0, ob.rotY, 0, [ob.scale, ob.scale * 1.15, ob.scale]);
+        const model = mat4Model([ob.x, ob.y, ob.z], 0, ob.rotY, 0, [ob.scale, ob.scale * ROCK_Y_SCALE, ob.scale]);
         gl.uniformMatrix4fv(u.uModel, false, model);
         gl.uniform1f(u.uFishBend, 0);
         gl.uniform1f(u.uMaterialType, 1);
@@ -644,7 +648,12 @@ export class OceanRenderer {
         const dz = ob.z - playerZ;
         const dx = ob.x - playerX;
         if (ob.type === 'rock' && Math.abs(dz) < 12 && Math.abs(dx) < 12) {
-          impulses.push({ x: ob.x, z: ob.z, radius: 1.25 * ob.scale, strength: Math.sin(time * 4.0 + ob.z) * 0.16 });
+          for (const zone of ob.surf || []) {
+            if (zone.ripple && impulses.length < 8) {
+              impulses.push(zone.ripple);
+              zone.ripple = null;
+            }
+          }
         } else if (ob.type === 'fish' && ob.breachTriggered && Math.abs(dz) < 13 && Math.abs(dx) < 12) {
           impulses.push({ x: ob.x, z: ob.z, radius: 0.95, strength: 0.26 });
         }
@@ -810,26 +819,30 @@ export class OceanRenderer {
     gl.uniform1f(uo.uSplashPulse, wake.splashPulse);
 
     this.rockCollarsBuf.fill(0);
-    let rcIdx = 0;
+    let zoneIndex = 0;
     if (!isTitle) {
       for (const ob of obstacles) {
-        if (ob.type === 'rock' && rcIdx < 8 && Math.abs(ob.z - playerZ) < 110) {
-          const rad = ob.rockKind === 'sea_arch'
-            ? ob.scale * 2.65
-            : ob.rockKind === 'reef_cluster'
-              ? ob.scale * 2.25
-              : ob.rockKind === 'boulder_shelf'
-                ? ob.scale * 2.05
-                : ob.scale * 1.85;
-          this.rockCollarsBuf[rcIdx * 4 + 0] = ob.x;
-          this.rockCollarsBuf[rcIdx * 4 + 1] = ob.z;
-          this.rockCollarsBuf[rcIdx * 4 + 2] = rad;
-          this.rockCollarsBuf[rcIdx * 4 + 3] = 1;
-          rcIdx++;
+        if (!ob.surf || ob.z - playerZ > 6) continue;
+        for (const zone of ob.surf) {
+          if (zoneIndex === MAX_SURF_ZONES) break;
+          if (zone.reach <= 0) continue;
+          const j = zoneIndex * 4;
+          this.rockCollarsBuf[j] = zone.x;
+          this.rockCollarsBuf[j + 1] = zone.z;
+          this.rockCollarsBuf[j + 2] = ob.rotY;
+          this.rockCollarsBuf[j + 3] = zone.reach;
+          this.rockSurgeBuf[j] = zone.nx;
+          this.rockSurgeBuf[j + 1] = zone.nz;
+          this.rockSurgeBuf[j + 2] = zone.energy;
+          this.rockSurgeBuf[j + 3] = Math.min(1, (110 + ob.z - playerZ) / 25);
+          this.rockRadiiBuf.set(zone.radii, zoneIndex * SPOKES);
+          zoneIndex++;
         }
       }
     }
     gl.uniform4fv(uo.uRockCollars, this.rockCollarsBuf);
+    gl.uniform4fv(uo.uRockSurge, this.rockSurgeBuf);
+    gl.uniform4fv(uo.uRockRadii, this.rockRadiiBuf);
     gl.drawElements(gl.TRIANGLES, this.oceanGrid.count, this.oceanGrid.indexType, 0);
 
     // Unbind FBO textures cleanly before next frame

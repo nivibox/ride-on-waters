@@ -1,6 +1,8 @@
 // Pure WebGL2 3D World-Space Water Spray, Flying Droplets, Rooster-Tail Carve Sheets,
 // Splashdown Crowns, Rock-Crash Plumes, Fish-Breach Eruptions & Storm Rain/Spindrift
 
+import { getWaveHeight } from './wave.js';
+
 const MAX_PARTICLES = 2600;
 const STRIDE_FLOATS = 12; // aPosAge (4) + aVelSize (4) + aMeta (4)
 const GRAVITY_DROP = 19.5;
@@ -12,6 +14,7 @@ const KIND_DROP = 0; // Glossy refracting water droplet / bead
 const KIND_MIST = 1; // Airy sunlit sea-spray mist / lacy rooster-tail sheet
 const KIND_FOAM = 2; // Frothy heavy whitewater foam clump
 const KIND_RAIN = 3; // Velocity-stretched driving rain / spindrift streak
+const KIND_BREAKER = 4; // Waterline-anchored sheet (velocity stores outward xz and peak height)
 
 const DEFAULT_MOOD = {
   skyHoriz: [0.56, 0.84, 1.0],
@@ -64,7 +67,7 @@ void main() {
   float camDist = max(length(toCam), 0.1);
 
   // Fade particles smoothly near camera lens so droplets never turn into oversized foreground marbles
-  float nearFade = kind > 2.5
+  float nearFade = kind > 2.5 && kind < 3.5
     ? smoothstep(1.2, 4.2, camDist)
     : smoothstep(0.95, 2.35, camDist);
 
@@ -120,7 +123,7 @@ void main() {
     halfL = r * stretch;
     halfW = r;
     stretchMask = clamp((stretch - 1.08) * 0.6, 0.0, 1.0);
-  } else {
+  } else if (kind < 3.5) {
     // Kind 3: Velocity-stretched driving rain / ocean crest spindrift streak
     float w = max(baseSize, camDist * 0.0017);
     float l = max(baseSize * (16.0 + fract(seed * 19.7) * 16.0), velProjLen * 0.046);
@@ -134,6 +137,18 @@ void main() {
   // Build world-space corner keeping strictly CCW front-facing winding toward camera
   vec2 offset2D = axisX * (aCorner.x * halfL) + axisY * (aCorner.y * halfW);
   vec3 worldPos = pos + right * offset2D.x + up * offset2D.y;
+
+  if (kind > 3.5) {
+    // The foot of a breaking sheet rides the swell. Its lip rises and
+    // pitches out from the rock, then folds back into the water.
+    float lift = 4.0 * age * (1.0 - age);
+    float v = aCorner.y * 0.5 + 0.5;
+    vec2 tangent = vec2(vel.z, -vel.x);
+    tangent = normalize(tangent * dot(tangent, right.xz) + right.xz * 0.75);
+    worldPos.xz = pos.xz + tangent * aCorner.x * baseSize * (0.72 + age * 0.55)
+      + vel.xz * v * (0.34 + age * 1.42) * baseSize;
+    worldPos.y = pos.y - 0.48 + v * (0.62 + lift * vel.y);
+  }
 
   // Project true 3D sun direction into this quad's local (axisX, axisY) plane
   vec3 sunL = length(uSunDir) > 0.001 ? normalize(uSunDir) : vec3(0.0, 1.0, 0.0);
@@ -313,7 +328,7 @@ void main() {
     float fadeOut = 1.0 - smoothstep(0.55, 1.0, vAge);
     alpha = mask * fadeIn * fadeOut * 0.58 * vOpacity;
 
-  } else {
+  } else if (vKind < 3.5) {
     // --- KIND 3: Velocity-Aligned Driving Storm Rain / Spindrift Streak ---
     // +x is leading head of raindrop streak, -x is tapered tail
     float head = smoothstep(-1.0, 0.42, vLocal.x) * (1.0 - smoothstep(0.76, 1.0, vLocal.x));
@@ -331,12 +346,32 @@ void main() {
 
     float fadeEnv = smoothstep(0.0, 0.14, vAge) * (1.0 - smoothstep(0.74, 1.0, vAge));
     alpha = mask * fadeEnv * 0.52 * vOpacity;
+  } else {
+    // Torn, translucent whitewater. Streaks follow the rising sheet,
+    // breaking into finer bubbles and glints at its crest.
+    float h = vLocal.y * 0.5 + 0.5;
+    vec2 p = vec2(vLocal.x, h * 2.65 - vAge * 0.92);
+    float fold = valueNoise(p * vec2(4.5, 3.5) + seedOff);
+    float threads = valueNoise(p * vec2(14.0, 9.5) + seedOff.yx + fold * 1.6);
+    float bubbles = valueNoise(p * vec2(32.0, 31.0) - seedOff + threads * 1.5);
+    float flecks = valueNoise(p * vec2(58.0, 52.0) + seedOff + bubbles);
+    float edge = abs(vLocal.x + (fold - 0.5) * 0.35);
+    float shape = 0.70 - edge * edge * 0.66 - h + (fold - 0.5) * 0.38
+      + (threads - 0.5) * 0.30 + (bubbles - 0.5) * 0.26 + (flecks - 0.5) * 0.30;
+    float density = smoothstep(-0.04, 0.24, shape) * (1.0 - smoothstep(0.58, 1.0, abs(vLocal.x)));
+    float lace = smoothstep(0.16 + h * 0.31, 0.75, threads * 0.38 + bubbles * 0.30 + flecks * 0.32);
+    vec3 cool = mix(uShallowWater, uSkyHoriz, 0.22);
+    vec3 bright = uFoamColor * (1.12 - uStormMix * 0.12) + uSunColor * (0.30 + mieGlow * 0.5);
+    col = mix(cool, bright, clamp(-0.12 + h * 0.74 + lace * 0.73, 0.0, 1.0));
+    col += vec3(0.68, 0.82, 1.0) * uLightning * 0.75;
+    alpha = density * (0.13 + 0.68 * lace) * smoothstep(0.0, 0.18, vAge)
+      * (1.0 - smoothstep(0.48, 1.0, vAge)) * vOpacity;
   }
 
   // Distance atmospheric fog blending matching OceanRenderer
   float fogDensity = mix(0.0042, 0.0096, uStormMix);
   float fogFactor = clamp(1.0 - exp(-pow(camDist * fogDensity, 1.55)), 0.0, 0.85);
-  col = mix(col, uFogColor, fogFactor * (vKind > 2.5 ? 0.55 : 0.72));
+  col = mix(col, uFogColor, fogFactor * (vKind > 2.5 && vKind < 3.5 ? 0.55 : 0.72));
 
   // Match SKY_FS / OCEAN_FS ACES filmic tone curve
   col = acesToneMap(col);
@@ -385,6 +420,7 @@ export class WaterSpray3D {
     this.maxParticles = MAX_PARTICLES;
     this._cursor = 0;
     this._seedCounter = 0.137;
+    this._surfSeed = 42;
     this._aliveCount = 0;
 
     // Zero-allocation Struct-of-Arrays pool
@@ -492,6 +528,7 @@ export class WaterSpray3D {
   reset() {
     this._life.fill(0);
     this._cursor = 0;
+    this._surfSeed = 42;
     this._aliveCount = 0;
   }
 
@@ -686,50 +723,38 @@ export class WaterSpray3D {
     }
   }
 
-  // Surging vertical wave-crash spray & mist erupting off anchored rocks
-  emitRockCrash({ x = 0, y = 0, z = 0, radius = 2.0, stormMix = 0 } = {}) {
-    const sm = clamp(stormMix, 0, 1);
-    const rScale = clamp(radius / 1.8, 0.5, 2.2);
-    const total = Math.round(14 + sm * 14);
-    const power = 0.78 + sm * 0.72;
-
-    for (let i = 0; i < total; i++) {
-      const theta = Math.random() * Math.PI * 2;
-      const spawnR = radius * (0.68 + Math.random() * 0.46);
-      const sx = x + Math.cos(theta) * spawnR;
-      const sz = z + Math.sin(theta) * spawnR;
-      const outVel = (1.6 + Math.random() * 3.8) * power * rScale;
-      const upVel = (4.6 + Math.random() * 7.2) * power * Math.sqrt(rScale);
-
-      const roll = Math.random();
-      if (roll < 0.42) {
-        this._spawn(
-          sx, y + Math.random() * 0.35, sz,
-          Math.cos(theta) * outVel * 1.15, upVel * 1.15, Math.sin(theta) * outVel * 1.15,
-          (0.06 + Math.random() * 0.11) * Math.sqrt(rScale),
-          0.65 + Math.random() * 0.65,
-          KIND_DROP,
-          0.86
-        );
-      } else if (roll < 0.78) {
-        this._spawn(
-          sx, y + 0.18 + Math.random() * 0.45, sz,
-          Math.cos(theta) * outVel * 0.72, upVel * 0.82, Math.sin(theta) * outVel * 0.72,
-          (0.65 + Math.random() * 1.15) * rScale,
-          0.75 + Math.random() * 0.75,
-          KIND_MIST,
-          0.54 + sm * 0.16
-        );
-      } else {
-        this._spawn(
-          sx, y + 0.1 + Math.random() * 0.25, sz,
-          Math.cos(theta) * outVel * 0.9, upVel * 0.92, Math.sin(theta) * outVel * 0.9,
-          (0.20 + Math.random() * 0.34) * rScale,
-          0.50 + Math.random() * 0.40,
-          KIND_FOAM,
-          0.82
-        );
-      }
+  // A small coherent fan per contact. The incoming water carries spray up
+  // with it, so even on a fast-rising swell the fan clears the wave face.
+  emitRockCrash({ x, y, z, nx, nz, lift, power, detail }) {
+    const random = () => {
+      this._surfSeed = (Math.imul(1664525, this._surfSeed) + 1013904223) >>> 0;
+      return this._surfSeed / 4294967296;
+    };
+    // Keep room in the shared particle pool for board spray, rain and wipeouts.
+    const budget = clamp((MAX_PARTICLES * 0.88 - this._aliveCount) / 500, 0, 1);
+    const drops = Math.round((8 + 15 * power) * detail * budget);
+    const spread = 0.24 + power * 0.42;
+    const kick = (3.4 + power * 5.0) * (0.80 + random() * 0.35);
+    this._spawn(x + nx * 0.14, y, z + nz * 0.14, nx, (0.52 + 1.42 * power) * (0.68 + random() * 0.55), nz,
+      (0.55 + power * 0.88) * (0.78 + random() * 0.45),
+      0.32 + power * 0.19, KIND_BREAKER, 0.96);
+    if (!drops) return;
+    for (let i = 0; i < drops + 8; i++) {
+      const foam = i >= drops + 4;
+      const mist = i >= drops && !foam;
+      const side = random() * 2 - 1;
+      const lateral = side * spread;
+      const fan = lateral * (mist ? 2.5 : 4.8);
+      const out = (0.7 + random() * 1.9) * (0.45 + power);
+      const up = lift + kick * (1 - 0.36 * side * side) * (0.48 + random() * (mist ? 0.48 : 0.86));
+      const size = mist ? (0.44 + random() * 0.38) * (0.60 + power * 0.55)
+        : foam ? (0.046 + random() * 0.062) * (0.75 + power * 0.38) : 0.012 + random() * 0.032;
+      this._spawn(
+        x - nz * lateral, y + random() * 0.14, z + nx * lateral,
+        nx * out - nz * fan, up * (mist ? 0.82 : 1), nz * out + nx * fan,
+        size, (mist ? 0.44 : foam ? 0.20 : 0.54) + random() * 0.28,
+        mist ? KIND_MIST : foam ? KIND_FOAM : KIND_DROP, foam ? 0.75 : 1
+      );
     }
   }
 
@@ -871,7 +896,7 @@ export class WaterSpray3D {
     }
   }
 
-  update(dt, windX = 1.5, windZ = 4.0) {
+  update(dt, windX = 1.5, windZ = 4.0, time = 0, intensity = 1) {
     const step = clamp(dt, 0, 0.05);
     if (step <= 0) return;
 
@@ -889,6 +914,10 @@ export class WaterSpray3D {
       if (nextLife <= 0) continue;
 
       const kind = this._kind[i];
+      if (kind === KIND_BREAKER) {
+        this._py[i] = getWaveHeight(this._px[i], this._pz[i], time, intensity);
+        continue;
+      }
       let vx = this._vx[i];
       let vy = this._vy[i];
       let vz = this._vz[i];
@@ -957,7 +986,7 @@ export class WaterSpray3D {
       const k = this._kind[i];
       if (k === KIND_MIST || k === KIND_RAIN) {
         this._idxBack[nBack++] = i;
-      } else if (k === KIND_FOAM) {
+      } else if (k === KIND_FOAM || k === KIND_BREAKER) {
         this._idxMid[nMid++] = i;
       } else {
         this._idxFront[nFront++] = i;
